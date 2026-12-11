@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct AppMain: App {
 	private let appState = AppState.shared
+	private let batchQueue = BatchQueueState.shared
 	@NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
 	init() {
@@ -13,6 +14,7 @@ struct AppMain: App {
 		Window(SSApp.name, id: "main") {
 			MainScreen()
 				.environment(appState)
+				.environment(batchQueue)
 		}
 		.windowResizability(.contentSize)
 		.windowToolbarStyle(.unifiedCompact)
@@ -26,6 +28,13 @@ struct AppMain: App {
 				}
 				.keyboardShortcut("o")
 				.disabled(appState.isConverting || appState.isOpeningVideo)
+				Button(
+					batchQueue.isDrawerPresented ? "Hide Batch Queue" : "Show Batch Queue",
+					systemImage: "list.bullet.rectangle"
+				) {
+					batchQueue.toggleDrawer()
+				}
+				.keyboardShortcut("b")
 			}
 			CommandGroup(replacing: .importExport) {
 				Button("Export as Video…", systemImage: "square.and.arrow.up") {

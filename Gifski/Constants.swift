@@ -17,6 +17,15 @@ extension Defaults.Keys {
 	static let suppressKeyframeWarning = Key<Bool>("suppressKeyframeWarning", default: false)
 	static let suppressLargeGIFWarning = Key<Bool>("suppressLargeGIFWarning", default: false)
 	static let autoSaveToDownloads = Key<Bool>("autoSaveToDownloads", default: false)
+	static let batchMaxFileSizeEnabled = Key<Bool>("batchMaxFileSizeEnabled", default: false)
+	static let batchMaxFileSizeMB = Key<Double>("batchMaxFileSizeMB", default: 50)
+	static let batchOptimizationPriority = Key<String>("batchOptimizationPriority", default: BatchOptimizationPriority.framerateAndQuality.rawValue)
+	static let batchMaxWidthEnabled = Key<Bool>("batchMaxWidthEnabled", default: false)
+	static let batchMaxWidth = Key<Int>("batchMaxWidth", default: 1920)
+	static let batchMaxHeightEnabled = Key<Bool>("batchMaxHeightEnabled", default: false)
+	static let batchMaxHeight = Key<Int>("batchMaxHeight", default: 1080)
+	static let batchOutputDirectoryBookmark = Key<Data?>("batchOutputDirectoryBookmark", default: nil)
+	static let batchOutputDirectoryPath = Key<String?>("batchOutputDirectoryPath", default: nil)
 }
 
 enum Route: Hashable {

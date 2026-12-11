@@ -531,7 +531,7 @@ private struct _EditScreen: View {
 			}
 			.padding(.horizontal, -8) // Form comes with some default padding, which we don't want.
 			.fillFrame()
-			.containerRelativeFrame(.horizontal, count: 2, span: 1, spacing: 0)
+			.frame(width: MainScreen.contentWidth / 2)
 			.padding(.trailing, -8)
 			Form {
 				FrameRateSetting(videoFrameRate: metadata.frameRate)
@@ -540,7 +540,7 @@ private struct _EditScreen: View {
 			}
 			.padding(.horizontal, -8)
 			.fillFrame()
-			.containerRelativeFrame(.horizontal, count: 2, span: 1, spacing: 0)
+			.frame(width: MainScreen.contentWidth / 2)
 		}
 		.padding(-12)
 		.formStyle(.grouped)

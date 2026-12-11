@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UserNotifications
 import DockProgress
 import OSLog
@@ -55,6 +56,14 @@ final class AppState {
 		return true
 	}
 
+	var currentEditURL: URL? {
+		guard case .edit(let url, _, _) = navigationPath.last else {
+			return nil
+		}
+
+		return url
+	}
+
 	var isConverting: Bool {
 		guard case .conversion = navigationPath.last else {
 			return false
@@ -66,6 +75,8 @@ final class AppState {
 	var navigationPath = [Route]()
 	var isFileImporterPresented = false
 	var isOpeningVideo = false
+	private var openVideoTask: Task<Void, Never>?
+	private var openVideoRequestID = 0
 
 	enum Mode {
 		case normal
@@ -169,7 +180,36 @@ final class AppState {
 		startOpeningVideo(url)
 	}
 
-	private func startOpeningVideo(_ url: URL) {
+	/**
+	Opens a video from the batch queue into the main preview/edit pane, superseding any in-flight open request and reusing cached validation data when available.
+	*/
+	func openForPreview(
+		_ url: URL,
+		cachedAsset: AVAsset? = nil,
+		cachedMetadata: AVAsset.VideoMetadata? = nil,
+		onValidated: ((AVAsset, AVAsset.VideoMetadata) -> Void)? = nil
+	) {
+		guard !isConverting else {
+			return
+		}
+
+		openVideoTask?.cancel()
+		openVideoRequestID += 1
+
+		if let cachedAsset, let cachedMetadata {
+			isOpeningVideo = false
+			mode = .normal
+			navigationPath = [.edit(url, cachedAsset, cachedMetadata)]
+			return
+		}
+
+		startOpeningVideo(url, onValidated: onValidated)
+	}
+
+	private func startOpeningVideo(
+		_ url: URL,
+		onValidated: ((AVAsset, AVAsset.VideoMetadata) -> Void)? = nil
+	) {
 		// We intentionally do not call `stop` on this one later for simplicity since we will never get a lot of files.
 		let didStartSecurityScopedAccess = url.startAccessingSecurityScopedResource()
 		let contentType = url.contentType?.identifier ?? "unknown"
@@ -182,6 +222,10 @@ final class AppState {
 			"Security scoped access: filename=\(url.lastPathComponent), didStart=\(didStartSecurityScopedAccess)"
 		)
 
+		openVideoTask?.cancel()
+		openVideoRequestID += 1
+		let requestID = openVideoRequestID
+
 		// We have to nil it out first and dispatch, otherwise it shows the old video. (macOS 14.3)
 		navigationPath = []
 		isOpeningVideo = true
@@ -189,9 +233,11 @@ final class AppState {
 		// Reset mode to prevent the new EditScreen from inheriting preview/crop state.
 		mode = .normal
 
-		Task { [self] in
+		openVideoTask = Task { [self] in
 			defer {
-				isOpeningVideo = false
+				if openVideoRequestID == requestID {
+					isOpeningVideo = false
+				}
 			}
 
 			do {
@@ -201,12 +247,21 @@ final class AppState {
 				)
 				// TODO: Simplify the validator.
 				let (asset, metadata) = try await VideoValidator.validate(url)
+				guard !Task.isCancelled, openVideoRequestID == requestID else {
+					return
+				}
+
 				ImportLog.shared.info(
 					"Video validated",
 					"Video validated: filename=\(url.lastPathComponent), dimensions=\(metadata.dimensions.formatted), duration=\(metadata.duration.toTimeInterval.formatted(.number.precision(.fractionLength(2)))), hasAudio=\(metadata.hasAudio)"
 				)
+				onValidated?(asset, metadata)
 				navigationPath = [.edit(url, asset, metadata)]
 			} catch {
+				guard !Task.isCancelled, openVideoRequestID == requestID else {
+					return
+				}
+
 				let nsError = error as NSError
 				let recoverySuggestion = nsError.localizedRecoverySuggestion.map { ", recoverySuggestion=\($0)" } ?? ""
 				ImportLog.shared.error(
@@ -348,19 +403,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 			return
 		}
 
-		guard
-			urls.count == 1,
-			let videoUrl = urls.first
-		else {
-			ImportLog.shared.error(
-				"Rejected open URLs event because it contained \(urls.count) files",
-				"Rejected open URLs event because it contained \(urls.count) files"
-			)
-			NSAlert.showModal(
-				for: SSApp.swiftUIMainWindow,
-				title: "Gifski can only convert a single file at a time."
-			)
+		if urls.count > 1 || urls.contains(where: \.hasDirectoryPath) {
+			let resolvedURLs = urls.compactMap { AppState.shared.extractSharedVideoUrlIfAny(from: $0) }
+			guard !resolvedURLs.isEmpty else {
+				return
+			}
 
+			LaunchCompletions.add {
+				BatchQueueState.shared.enqueue(urls: resolvedURLs, openDrawer: true)
+			}
+
+			return
+		}
+
+		guard let videoUrl = urls.first else {
 			return
 		}
 
@@ -380,11 +436,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 	}
 
 	func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-		if AppState.shared.isConverting {
+		if AppState.shared.isConverting || BatchQueueState.shared.isProcessing {
 			let response = NSAlert.showModal(
 				for: SSApp.swiftUIMainWindow,
 				title: "Do you want to continue converting?",
-				message: "Gifski is currently converting a video. If you quit, the conversion will be cancelled.",
+				message: "Gifski is currently converting videos. If you quit, the conversion will be cancelled.",
 				buttonTitles: [
 					"Continue",
 					"Quit"
@@ -410,10 +466,18 @@ extension AppState {
 	*/
 	@objc
 	func convertToGIF(_ pasteboard: NSPasteboard, userData: String, error: NSErrorPointer) {
-		guard let url = pasteboard.fileURLs().first else {
+		let urls = pasteboard.fileURLs()
+		guard !urls.isEmpty else {
 			return
 		}
 
-		start(url)
+		if urls.count > 1 || urls.contains(where: \.hasDirectoryPath) {
+			BatchQueueState.shared.enqueue(urls: urls, openDrawer: true)
+			return
+		}
+
+		if let url = urls.first {
+			start(url)
+		}
 	}
 }
