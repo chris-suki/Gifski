@@ -1,0 +1,70 @@
+name: Build & Test Gifski
+
+on:
+  push:
+    branches: [main, batch-queue]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify Xcode 26.6+ & Rust arm64 target
+        run: |
+          xcodebuild -version
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup target add aarch64-apple-darwin
+          cargo --version
+          rustc --version
+
+      - name: Build Gifski (Release)
+        run: |
+          xcodebuild \
+            -project Gifski.xcodeproj \
+            -scheme Gifski \
+            -configuration Release \
+            -derivedDataPath "${{ runner.temp }}/build-ci" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Build Unit Tests
+        run: |
+          xcodebuild \
+            -project Gifski.xcodeproj \
+            -scheme Gifski \
+            -configuration Debug \
+            -derivedDataPath "${{ runner.temp }}/build-ci" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY="-" \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build-for-testing
+
+      - name: Package Gifski.app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${{ runner.temp }}/build-ci/Build/Products/Release/Gifski.app" \
+            Gifski-macOS-arm64.zip
+
+      - name: Upload Gifski.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gifski-macOS-arm64
+          path: Gifski-macOS-arm64.zip
